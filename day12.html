@@ -72,7 +72,7 @@ function csMake(o) {
  }
 
  function hasProgress(s) {
-  return !!s && ((s.n || 0) > 0 || !!s.startedAt)
+  return !!s && (s.n || 0) > 0
  }
 
  function parseTime(x) {
@@ -246,9 +246,8 @@ function csMake(o) {
    meta.sig = sig, meta.updatedAt = Date.now(), writeMeta()
   } else if (kind === "reset") meta.resetAt = Date.now(), meta.updatedAt = Date.now(), writeMeta();
   if (meta.syncedSig !== sig) {
-   setStatus("busy", "☁️ 云端同步中…");
-   if (kind === "reset") flush(!1, !0);
-   else schedule(kind === "flush" ? 0 : 600)
+   if (kind === "reset") setStatus("busy", "☁️ 云端同步中…"), flush(!1, !0);
+   else if (hasProgress(s)) setStatus("busy", "☁️ 云端同步中…"), schedule(kind === "flush" ? 0 : 600)
   }
  }
 
@@ -297,11 +296,25 @@ function csMake(o) {
     } catch (e) {
      c = null
     }
-    if (c && !c.empty && (hasProgress(c.env.state) || c.env.reset && meta.resetAt === 0)) {
-     var lt = localStamp();
-     if (c.env.updatedAt > lt && (hasProgress(c.env.state) || (c.env.state.n || 0) >= (s.n || 0)) && sigOf(o.getState()) === sig) {
+    if (!c) {
+     pushing = !1, setStatus("off", "☁️ 离线（已本地保存）");
+     return !1
+    }
+    if (!c.empty && hasProgress(c.env.state)) {
+     var lt = localStamp(),
+      cn = c.env.state.n || 0,
+      ln = s.n || 0,
+      undoOk = ln === cn - 1 && meta.syncedSig !== null && meta.syncedSig === sigOf(c.env.state);
+     if ((cn > ln && !undoOk) || cn === ln && c.env.updatedAt > lt) {
       pushing = !1, meta.syncedSig = null;
-      adopt(c.env, "☁️ 已从云端自动恢复最新进度（已答 " + (c.env.state.n || 0) + " 次 / 已通过 " + passedCount(c.env.state) + " 张）· 云端版本更新");
+      if (sigOf(o.getState()) === sig) adopt(c.env, "☁️ 已从云端自动恢复进度（已答 " + cn + " 次 / 已通过 " + passedCount(c.env.state) + " 张）· 云端作答更多或更新，未用本页覆盖云端");
+      return !0
+     }
+    } else if (!c.empty && c.env.reset && meta.resetAt === 0) {
+     var lt2 = localStamp();
+     if (c.env.updatedAt > lt2 && sigOf(o.getState()) === sig) {
+      pushing = !1, meta.syncedSig = null;
+      adopt(c.env, "☁️ 云端记录已重新开始，本页已同步为重新开始的状态。");
       return !0
      }
     }
@@ -384,9 +397,11 @@ function csMake(o) {
    setStatus("ok", "☁️ 云端已同步 " + hhmmss(meta.syncedUpdatedAt));
    return
   }
-  var lt = localStamp();
-  if (env.updatedAt > lt || env.updatedAt === lt && (env.state.n || 0) > (s.n || 0)) {
-   adopt(env, "☁️ 已从云端自动恢复最新进度（已答 " + (env.state.n || 0) + " 次 / 已通过 " + passedCount(env.state) + " 张）");
+  var lt = localStamp(),
+   cn = env.state.n || 0,
+   ln = s.n || 0;
+  if (cn > ln || cn === ln && env.updatedAt > lt) {
+   adopt(env, "☁️ 已从云端自动恢复最新进度（已答 " + cn + " 次 / 已通过 " + passedCount(env.state) + " 张）");
    return
   }
   meta.syncedSig = null, flush(!1, !0)
@@ -417,7 +432,15 @@ function csMake(o) {
    meta.syncedSig = sigOf(s), meta.syncedUpdatedAt = Date.now(), writeMeta(), setStatus("ok", "☁️ 云端已同步 " + hhmmss(meta.syncedUpdatedAt));
    return "☁️ 本页进度与云端一致（已答 " + (s.n || 0) + " 次）。"
   }
-  if (hasProgress(s) && localStamp() > env.updatedAt) return "本页进度比云端更新，未覆盖本页。点“💾 保存进度”可把本页进度上传到云端。";
+  if (hasProgress(s) && (s.n || 0) > (env.state.n || 0)) {
+   var ln2 = s.n || 0,
+    cn2 = env.state.n || 0;
+   meta.syncedSig = null;
+   var okp2 = await flush(!1, !0);
+   setStatus(okp2 ? "ok" : status, okp2 ? "☁️ 本页进度已同步到云端 " + hhmmss(meta.syncedUpdatedAt) : statusText);
+   return "本页已答 " + ln2 + " 次 > 云端 " + cn2 + " 次，未用云端覆盖本页。" + (okp2 ? "已把本页进度同步到云端。" : "本页进度已保存在本地。")
+  }
+  if (hasProgress(s) && (s.n || 0) === (env.state.n || 0) && localStamp() > env.updatedAt) return "本页进度比云端更新，未覆盖本页。点“💾 保存进度”可把本页进度上传到云端。";
   adopt(env, "☁️ 已从云端恢复进度（已答 " + (env.state.n || 0) + " 次 / 已通过 " + passedCount(env.state) + " 张）。");
   return null
  }
